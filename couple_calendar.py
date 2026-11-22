@@ -226,7 +226,7 @@ def build_morning(day, todos):
         who = f"　👤 {t['for']}" if t.get("for") else ""
         lines.append(f"⬜ [{t['id']}] {t['text']}（{mark}）{who}")
     lines.append("")
-    lines.append("做完打「待辦」按完成就會消失。")
+    lines.append("做完直接回「已完成」就會劃掉。")
     return chr(10).join(lines)
 
 

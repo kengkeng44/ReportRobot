@@ -40,7 +40,10 @@ _CHART_PREFIX_RE = re.compile(r"^(.+?)\s*的?(?:圖表|圓餅圖|圓餅|統計)$
 # 「幫陳小螢記 要買麵包 11/2」：沒有金額的「幫某某記」是替對方記一件待辦
 _TODO_FOR_RE = re.compile(r"^幫\s*@?(\S{1,12}?)\s*記\s*[：:]?\s*(.+)$", re.S)
 # re.S：「待辦」換行接一串清單也要認得，不然整段掉到私訊指令那邊
-_TODO_RE = re.compile(r"^(?:待辦|todo)(?:\s+(.*))?$", re.IGNORECASE | re.S)
+# 「代辦」「待辦：」「加待辦」也認：每次打的字不一樣，不要逼人照範例格式
+_TODO_RE = re.compile(r"^(?:加|新增)?(?:待辦事項|代辦事項|待辦|代辦|帶辦|todo)(?:[\s:：，,]+(.*))?$",
+                      re.IGNORECASE | re.S)
+_TODO_RE_TIGHT = re.compile(r"^(?:加|新增)?(?:待辦|代辦)(?!清單|事項)(\S.*)$", re.S)
 # 「記 今天晚上要預約銀行」：「記」後面一定要空白或冒號，才不會吃到「記一筆」「記帳」
 _JOT_RE = re.compile(r"^記(?:\s+|\s*[：:]\s*)(.+)$", re.S)
 
@@ -1018,10 +1021,25 @@ def handle(text, ctx):
     if t in _PANEL_KEYWORDS:
         return panel_flex()
 
+    # 「已完成」：直接劃掉今天到期那件（早上推播後最順手的回法）
+    import todo_done
+    arg = todo_done.match(t)
+    if arg is not None and (ctx or {}).get("group_id"):
+        try:
+            done = todo_done.reply(ctx["group_id"], arg)
+        except Exception as e:
+            print(f"已完成處理失敗：{e}")
+            done = "待辦暫時連不上，等一下再試。"
+        if done is not None:
+            return done
+
     # 待辦要排在記帳之前：「待辦 繳電費 1200」長得像一筆帳
-    m = _TODO_RE.match(t)
+    if t in ("待辦清單", "代辦清單"):
+        return _todo("", ctx)
+    m = _TODO_RE.match(t) or _TODO_RE_TIGHT.match(t)
     if m:
-        return _todo((m.group(1) or "").strip(), ctx)
+        body = (m.group(1) or "").strip()
+        return _todo("" if body in ("清單", "列表") else body, ctx)
 
     # 「記 今天晚上要預約銀行」＝待辦；「記 午餐 120」有金額就拿掉「記」照常記帳
     m = _JOT_RE.match(t)

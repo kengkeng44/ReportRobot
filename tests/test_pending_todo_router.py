@@ -114,14 +114,14 @@ def test_date_and_priority_are_parsed():
     assert item["start"] is not None
 
 
-def test_missing_date_triggers_the_fallback_buttons():
-    """沒講日期時：內容先記下來，再跳按鈕。"""
+def test_missing_date_just_records_without_buttons():
+    """沒講日期就不設，不再跳按鈕逼人選（2026-11-22 使用者指定）。"""
     personal.start_pending_todo("U1")
 
     reply = cr.handle("交社宅資料", PERSONAL_CTX)
 
     assert personal.list_todos("U1")[0]["text"] == "交社宅資料"
-    assert "todo_set_due" in _text(reply)
+    assert "todo_set_due" not in _text(reply)
 
 
 def test_date_given_means_no_buttons():

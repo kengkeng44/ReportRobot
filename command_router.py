@@ -42,8 +42,8 @@ _PREMARKET_KEYWORDS = {
 _REMINDER_RE = re.compile(r"^(?:提醒|remind)\s*(.*)$", re.IGNORECASE)
 _REMINDER_LIST_KEYWORDS = {"提醒", "remind", "提醒清單", "我的提醒"}
 _REMINDER_CANCEL_RE = re.compile(r"^(?:取消提醒|cancel)\s+(\d+)$")
-_TODO_RE = re.compile(r"^(?:待辦|todo)\s*(.*)$", re.IGNORECASE)
-_TODO_LIST_KEYWORDS = {"待辦", "todo", "待辦清單"}
+_TODO_RE = re.compile(r"^(?:加|新增)?(?:待辦事項|代辦事項|待辦|代辦|帶辦|todo)[\s:：，,]*(.*)$", re.IGNORECASE)
+_TODO_LIST_KEYWORDS = {"待辦", "代辦", "todo", "待辦清單", "代辦清單", "待辦事項", "代辦事項"}
 
 # 煮飯模板。Rich Menu 的煮飯分頁會送出這些字串，一定要解析得到。
 # 「買了 / 用掉」用行首錨定的 regex，不需要前綴 —— 家人講「我今天買了菜」
@@ -1055,19 +1055,14 @@ def _record_spoken_todo(user_id, text, by=None):
     )
 
     lines = [f"✅ 已加到待辦清單：{content}"]
-    if parsed["start"]:
-        tail = f"📅 {_format_due(parsed['start'], parsed['end'])}"
-        if parsed["priority"]:
-            tail += f"　{parsed['priority']}"
+    tail = f"📅 {_format_due(parsed['start'], parsed['end'])}" if parsed["start"] else ""
+    if parsed["priority"]:
+        tail += ("　" if tail else "") + parsed["priority"]
+    if tail:
         lines.append(tail)
-        return _NL.join(lines)
-
-    lines.append("⚠️ 還沒設截止日")
-    from flex_builder import todo_due_prompt_flex
-    # 兩個都缺時只問截止日，優先度留空。連問兩輪按鈕會讓
-    # 「按一下就好」變成「按三下」；優先度可以事後在 Notion 上改，
-    # 截止日不補則會從信裡消失 —— 後果不對等。
-    return [_NL.join(lines), todo_due_prompt_flex(tid, _TODO_DUE_CHOICES)]
+    # 沒講日期就不設，不再跳按鈕逼人選（使用者 2026-11-22 指定）：
+    # 要日期會自己打在句子裡，「待辦 回淡水拿小太陽 下禮拜五」
+    return _NL.join(lines)
 
 
 def _due_from_key(key, today):
@@ -1170,6 +1165,19 @@ def handle(text, ctx=None):
         reply = couple_ledger.handle_dm(text, ctx)
     if reply is not None:
         return reply
+
+    # 私訊打「已完成」：劃掉自己今天到期那件
+    if _is_personal_chat(ctx) and (ctx or {}).get("user_id"):
+        import todo_done
+        arg = todo_done.match(text)
+        if arg is not None:
+            try:
+                done = todo_done.reply(ctx["user_id"], arg)
+            except Exception as e:
+                print(f"已完成處理失敗：{e}")
+                done = "待辦暫時連不上，等一下再試。"
+            if done is not None:
+                return done
 
     parsed = parse(text)
     intercepted = _intercept_pending_todo(text, ctx, parsed)

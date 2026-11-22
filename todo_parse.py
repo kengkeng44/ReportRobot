@@ -35,11 +35,19 @@ _NUM_PAT = r"(\d{1,2}|[一二兩三四五六七八九十])"
 # 「後天」先比中，剩下一個孤零零的「大」字留在待辦內容裡。
 _OFFSET_DAYS = (
     ("大後天", 3),
+    ("過幾天", 3),
+    ("過三天", 3),
+    ("過兩天", 2),
+    ("過2天", 2),
     ("後天", 2),
     ("明天", 1),
     ("明日", 1),
+    ("明早", 1),
+    ("明晚", 1),
     ("今天", 0),
     ("今日", 0),
+    ("今晚", 0),
+    ("今早", 0),
 )
 
 
@@ -56,9 +64,48 @@ _WEEKDAYS = {
 
 _WEEK_WORD = r"(?:週|周|星期|禮拜)"
 _WEEKDAY_CHARS = "".join(_WEEKDAYS)
-_WEEKDAY_RE = re.compile(
-    r"(下下|下|這|本)?" + _WEEK_WORD + r"([" + _WEEKDAY_CHARS + r"])"
-)
+# 「下個禮拜五」「這個星期三」也要認：「個」先吃掉再正規化成 下／下下／這
+_QUAL = r"(下下個|下下|下個|下|這個|這|本)?"
+_WEEKDAY_RE = re.compile(_QUAL + _WEEK_WORD + r"的?([" + _WEEKDAY_CHARS + r"])")
+_WEEKEND_RE = re.compile(_QUAL + r"(?:週|周)末")
+# 只講「下禮拜」「這週」沒講星期幾：下週＝下週一開始，這週＝這週日前
+_WEEK_ONLY_RE = re.compile(r"(下下個|下下|下個|下|這個|這|本)" + _WEEK_WORD + r"(?:內)?")
+_MONTH_RE = re.compile(r"(下個|下|這個|本)?月(底|初|中)|(下個|下)月")
+
+
+def _qual(q):
+    return {"下下個": "下下", "下個": "下", "這個": "這"}.get(q, q)
+
+
+# 日期後面常接「前」「之前」：「下禮拜五前回淡水」的「前」不是待辦內容
+_BEFORE_RE = re.compile(r"^\s*(?:之前|以前|前|左右)")
+
+
+def _cut(rest, start, end):
+    """把 rest[start:end] 這段日期字樣挖掉，連同緊接著的「前／之前」。"""
+    m = _BEFORE_RE.match(rest[end:])
+    if m:
+        end += m.end()
+    return (rest[:start] + " " + rest[end:]).strip(" ，,、　")
+
+
+def _month_end(y, m):
+    nxt = date(y + (m == 12), m % 12 + 1, 1)
+    return nxt - timedelta(days=1)
+
+
+def _month_date(today, qual, which):
+    y, m = today.year, today.month
+    if qual in ("下個", "下"):
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    if which == "底":
+        return _month_end(y, m)
+    if which == "中":
+        return date(y, m, 15)
+    if which == "初" and qual not in ("下個", "下"):
+        # 「月初」講的時候多半已經過了 1 號 → 下個月初
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return date(y, m, 1)
 
 
 def _weekday_date(today, qualifier, weekday):
@@ -132,23 +179,35 @@ def parse_dates(text, today):
             return start, end, (rest[:m.start()] + rest[m.end():]).strip()
 
     for word, offset in _OFFSET_DAYS:
-        if word in rest:
-            return (today + timedelta(days=offset), None,
-                    rest.replace(word, "", 1).strip())
+        i = rest.find(word)
+        if i >= 0:
+            # 「明天早上」「今天晚上」的早上晚上也一起拿掉
+            end = i + len(word)
+            tail = re.match(r"(?:早上|上午|中午|下午|晚上|半夜)", rest[end:])
+            if tail:
+                end += tail.end()
+            return today + timedelta(days=offset), None, _cut(rest, i, end)
 
-    m = re.search(_NUM_PAT + r"\s*(?:天|日)後", rest)
+    m = re.search(_NUM_PAT + r"\s*(?:天|日)(?:之|以)?(?:後|內)", rest)
     if m:
         n = _num(m.group(1))
         if n is not None:
-            return (today + timedelta(days=n), None,
-                    (rest[:m.start()] + rest[m.end():]).strip())
+            return today + timedelta(days=n), None, _cut(rest, m.start(), m.end())
 
-    m = re.search(_NUM_PAT + r"\s*(?:週|周|星期|禮拜)後", rest)
+    m = re.search(_NUM_PAT + r"\s*個?(?:週|周|星期|禮拜)(?:之|以)?(?:後|內)", rest)
     if m:
         n = _num(m.group(1))
         if n is not None:
-            return (today + timedelta(weeks=n), None,
-                    (rest[:m.start()] + rest[m.end():]).strip())
+            return today + timedelta(weeks=n), None, _cut(rest, m.start(), m.end())
+
+    m = re.search(_NUM_PAT + r"\s*個月(?:之|以)?(?:後|內)", rest)
+    if m:
+        n = _num(m.group(1))
+        if n is not None:
+            y, mo = divmod(today.month - 1 + n, 12)
+            y += today.year
+            d = min(today.day, _month_end(y, mo + 1).day)
+            return date(y, mo + 1, d), None, _cut(rest, m.start(), m.end())
 
     # 星期排在「N 週後」之後：先讓「2 禮拜後」整段被吃掉，
     # 免得剩下的字尾再被星期規則咬到
@@ -156,15 +215,48 @@ def parse_dates(text, today):
     if m:
         weekday = _WEEKDAYS.get(m.group(2))
         if weekday is not None:
-            found = _weekday_date(today, m.group(1), weekday)
-            return found, None, (rest[:m.start()] + rest[m.end():]).strip()
+            found = _weekday_date(today, _qual(m.group(1)), weekday)
+            return found, None, _cut(rest, m.start(), m.end())
 
+    m = _WEEKEND_RE.search(rest)
+    if m:
+        q = _qual(m.group(1))
+        found = _weekday_date(today, q, 5)
+        if found < today:
+            # 週日講「這週末」＝今天
+            found = today if today.weekday() == 6 else found + timedelta(days=7)
+        return found, None, _cut(rest, m.start(), m.end())
+
+    m = _WEEK_ONLY_RE.search(rest)
+    if m:
+        # 「下禮拜交報告」＝下週五前；「這週」＝這週日前
+        q = _qual(m.group(1))
+        found = _weekday_date(today, q, 4 if q in ("下", "下下") else 6)
+        return found, None, _cut(rest, m.start(), m.end())
 
     m = _DATE_RE.search(rest)
     if m:
         found = _resolve(*m.groups(), today)
         if found:
-            return found, None, (rest[:m.start()] + rest[m.end():]).strip()
+            return found, None, _cut(rest, m.start(), m.end())
+
+    m = _MONTH_RE.search(rest)
+    if m:
+        if m.group(2):
+            found = _month_date(today, m.group(1), m.group(2))
+        else:
+            found = _month_date(today, "下", "初")
+        return found, None, _cut(rest, m.start(), m.end())
+
+    # 只講「25號」：這個月的 25 號，已經過了就是下個月
+    m = re.search(r"(?<![\d/.\-月])(\d{1,2})\s*(?:號|日)(?!後|內)", rest)
+    if m:
+        d = int(m.group(1))
+        y, mo = today.year, today.month
+        for _ in range(2):
+            if d <= _month_end(y, mo).day and date(y, mo, d) >= today:
+                return date(y, mo, d), None, _cut(rest, m.start(), m.end())
+            y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
 
     return None, None, rest
 
