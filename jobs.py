@@ -197,7 +197,7 @@ def plan(slot):
     """回傳 [(名稱, 函式, 參數)]，照順序跑。"""
     steps = {
         "0650": [
-            ("山屋早上提醒", hut_remind, ("morning",)),   # 要趕在 07:00 開放前，排第一
+            # 山屋早上／晚上提醒 2026-11-25 使用者要求停掉（要恢復：加回 ("山屋早上提醒", hut_remind, ("morning",)) 排第一）
             ("OwnTracks 整理昨天", owntracks_nightly, ()),
             ("每日報", daily_report, ()),
             ("Notion 欄位收斂", notion_schema, ()),
@@ -219,7 +219,6 @@ def plan(slot):
         ],
         "2100": [
             ("明天預告", couple_preview, ()),
-            ("山屋晚上提醒", hut_remind, ("evening",)),
         ],
     }[slot]
     return steps

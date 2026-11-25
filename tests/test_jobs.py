@@ -46,9 +46,10 @@ def test_every_slot_has_a_plan():
         assert jobs.plan(slot)
 
 
-def test_morning_hut_reminder_runs_first():
-    """06:50 的山屋提醒要趕在 07:00 開放前，排在其他工作前面。"""
-    assert jobs.plan("0650")[0][1] is jobs.hut_remind
+def test_hut_reminders_stopped():
+    """山屋申請提醒 2026-11-25 停掉，任何時段都不跑。"""
+    for slot in ("0650", "0900", "1500", "2100"):
+        assert all(f is not jobs.hut_remind for _, f, _ in jobs.plan(slot))
 
 
 def test_one_failing_step_does_not_stop_the_slot(monkeypatch):
