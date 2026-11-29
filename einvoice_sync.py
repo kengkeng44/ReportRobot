@@ -24,6 +24,9 @@ import base64
 import einvoice_csv
 import einvoice_pantry
 
+# 發票自動寫入食材庫存（2026-11-29 關閉，見 sync()）
+PANTRY_FROM_EINVOICE = False
+
 
 # 寄件人於 2026-09-07 收到第一封真實信件後釘死 —— 在那之前整個查詢
 # 都是照公開資訊猜的,每跑一次就要把一堆無關的信抓下來拆附件。
@@ -172,7 +175,10 @@ def sync(service=None, notion=None):
         except Exception as e:
             print(f"[einvoice] 交易明細補明細失敗（非致命）：{e}")
 
-    if not rows:
+    # 2026-11-29 使用者要求關掉：食材只在他主動記（LINE「買了」）時才動，
+    # 排程不再讀寫食材庫存。順便少掉每天讀 648 筆食材的 Notion 流量（15:00 被 rate limit 的主因之一）。
+    # 要恢復：把 PANTRY_FROM_EINVOICE 改成 True。
+    if not PANTRY_FROM_EINVOICE or not rows:
         return 0, 0
 
     to_add, skipped = import_einvoice.plan_import(rows, notion.pantry_load())

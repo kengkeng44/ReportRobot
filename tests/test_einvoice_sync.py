@@ -286,3 +286,32 @@ def test_sync_no_longer_pushes_an_identity_report():
 
     assert "_report_mail_identity" not in src
     assert "首次命中" not in src
+
+
+# ── 食材庫存只在使用者主動記時才動（2026-11-29）──────────────
+
+def test_sync_does_not_touch_pantry():
+    """排程跑發票同步時，不讀也不寫食材庫存；交易明細補明細照跑。"""
+
+    class Notion:
+        def pantry_load(self, *a, **k):
+            raise AssertionError("不該讀食材庫存")
+
+        def pantry_add(self, *a, **k):
+            raise AssertionError("不該寫食材庫存")
+
+    class Svc:
+        def users(self):
+            return self
+
+        def messages(self):
+            return self
+
+        def list(self, **k):
+            return self
+
+        def execute(self):
+            return {"messages": []}
+
+    assert einvoice_sync.PANTRY_FROM_EINVOICE is False
+    assert einvoice_sync.sync(service=Svc(), notion=Notion()) == (0, 0)
