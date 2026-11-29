@@ -2389,6 +2389,19 @@ def couple_has_source(source_id):
         return True
 
 
+def couple_update_source_id(page_id, source_id):
+    """共同帳本那列寫上來源ID（連到交易明細那筆的 Fingerprint）。成功回 True。"""
+    client = _get_client()
+    if not client or not page_id or not source_id:
+        return False
+    try:
+        client.pages.update(page_id=page_id, properties={"來源ID": _rich(source_id)})
+        return True
+    except Exception as e:
+        print(f"[notion] couple_update_source_id 失敗：{e}")
+        return False
+
+
 def couple_db_url():
     """共同帳本在 Notion 的網址，給群組按鈕卡用。拿不到回空字串。"""
     db_id = get_or_create_db("共同帳本")

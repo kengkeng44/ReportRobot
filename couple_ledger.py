@@ -643,6 +643,146 @@ def backfill_personal_box(limit=2000):
     return n
 
 
+# ── 共同帳本手打的帳 → 交易明細 ─────────────────────────────
+# 2026-11-29 使用者要求：在共同帳本手打的（現金、拆帳）小帳本看不到，
+# 因為小帳本只讀交易明細。三天一次把「我付的、交易明細還沒有的」補過去。
+
+_TO_TXN_SETTLE_DAYS = 3     # 刷卡信可能晚一兩天才進交易明細，太新的先等
+_TO_TXN_LOOKBACK = 45
+_NOT_SPENDING = ("欠", "借", "還款", "還錢")   # 借貸不是花費
+
+
+def _days_apart(a, b):
+    from datetime import date
+    try:
+        return abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days)
+    except (TypeError, ValueError):
+        return 99
+
+
+def plan_to_transactions(couple_rows, txn_rows, owner_id, today):
+    """決定共同帳本哪些列要補進交易明細。純函式，不碰 Notion。
+
+    回 {"add": [txn dict], "link": [(共同帳本 page_id, 交易明細 Fingerprint)],
+        "review": [共同帳本 page_id]}
+      add    交易明細找不到同一筆 → 新增，Fingerprint 用 couple:<page_id>
+      link   剛好一筆同日（±2 天）同額 → 不新增，把來源ID 連上，之後勾共同不會重複
+      review 對到不只一筆、或幾列加起來等於一筆刷卡（拆帳）→ 不動，留給人看
+    """
+    import finance_report
+    import sources
+    from datetime import date
+
+    spend = [t for t in txn_rows if t.get("direction") != "收入"]
+    known = {r.get("source_id") for r in couple_rows if r.get("source_id")}
+    mine = [r for r in couple_rows
+            if r.get("payer_id") == owner_id
+            or (not r.get("payer_id") and r.get("payer") == sources.owner_name())]
+    cands = []
+    for r in mine:
+        if r.get("source_raw") == sources.SYNCED or r.get("source_id"):
+            continue
+        if r.get("helped") or not r.get("total") or r.get("kind") not in ("共同", "個人"):
+            continue
+        if any(w in (r.get("item") or "") for w in _NOT_SPENDING):
+            continue
+        try:
+            age = (today - date.fromisoformat(r["date"][:10])).days
+        except (KeyError, TypeError, ValueError):
+            continue
+        if age < _TO_TXN_SETTLE_DAYS:
+            continue
+        cands.append(r)
+
+    def hits(amount, day):
+        return [t for t in spend if _days_apart(t.get("date"), day) <= 2
+                and amount in (t.get("amount"), t.get("total"))]
+
+    # 拆帳：同一天兩列加起來剛好是一筆刷卡 → 還沒連的那列不補。
+    # 另一半可能已經連好了（MacSoYo 945 連上、676 沒有），所以配對對象用我付的全部列
+    cand_ids = {r["page_id"] for r in cands}
+    by_fp = {t.get("fingerprint"): t for t in spend if t.get("fingerprint")}
+    review = set()
+    for a in cands:
+        for b in mine:
+            if b is a or not b.get("total") or a["date"][:10] != (b.get("date") or "")[:10]:
+                continue
+            if hits(a["total"] + b["total"], a["date"]):
+                review.update(x["page_id"] for x in (a, b) if x["page_id"] in cand_ids)
+            # 另一半已連到交易明細，而那筆「我負擔」比它自己該分的多 → 拆帳已經併進去了
+            linked = by_fp.get(b.get("source_id"))
+            if linked and linked.get("amount") is not None:
+                own = finance_report.my_share_of(b["total"]) if b.get("kind") == "共同" else b["total"]
+                if linked["amount"] > own:
+                    review.add(a["page_id"])
+
+    plan = {"add": [], "link": [], "review": []}
+    for r in cands:
+        if r["page_id"] in review:
+            plan["review"].append(r["page_id"])
+            continue
+        h = hits(r["total"], r["date"])
+        if len(h) == 1 and h[0].get("fingerprint") in known:
+            # 那筆早就同步進共同帳本了 → 共同帳本自己記了兩次，人來刪
+            plan["review"].append(r["page_id"])
+            continue
+        if len(h) == 1 and h[0].get("fingerprint"):
+            plan["link"].append((r["page_id"], h[0]["fingerprint"]))
+            continue
+        if h:
+            plan["review"].append(r["page_id"])
+            continue
+        shared = r["kind"] == "共同"
+        plan["add"].append({
+            "couple_page_id": r["page_id"],
+            "date": r["date"][:10], "shop": r.get("item") or "消費", "direction": "支出",
+            "category": r.get("category") or None,
+            "amount": finance_report.my_share_of(r["total"]) if shared else r["total"],
+            "total": r["total"], "split_type": r["kind"],
+            "source": "手動", "channel": sources.NOTION, "recorder": sources.owner_name(),
+            "fingerprint": "couple:" + r["page_id"].replace("-", ""),
+        })
+    return plan
+
+
+def to_transactions(today=None):
+    """三天一次：共同帳本手打、我付的帳補進交易明細。重跑安全。
+
+    先寫共同帳本的來源ID 再新增交易明細：transaction_add 會順手 mirror_txn，
+    看到來源ID 已經在帳本裡就不會再同步一筆回來。
+    """
+    from datetime import timedelta
+    import notion_db
+    from tz_utils import today_tpe
+
+    today = today or today_tpe()
+    if today.toordinal() % 3:
+        return "今天不是三天一次的那天，跳過"
+    owner = os.environ.get("ADMIN_LINE_USER_ID", "")
+    if not owner:
+        return "沒設 ADMIN_LINE_USER_ID，跳過"
+    since = (today - timedelta(days=_TO_TXN_LOOKBACK)).isoformat()
+    couple = notion_db.couple_load(limit=1000, since=since)
+    txns = notion_db.transactions_load(limit=2000, since=(today - timedelta(days=_TO_TXN_LOOKBACK + 3)).isoformat())
+    if not txns:
+        return "讀不到交易明細，這次不補（寧可漏也不要重複）"
+    plan = plan_to_transactions(couple, txns, owner, today)
+
+    added = linked = 0
+    for pid, fp in plan["link"]:
+        if notion_db.couple_update_source_id(pid, fp):
+            linked += 1
+        time.sleep(0.4)
+    for txn in plan["add"]:
+        pid = txn.pop("couple_page_id")
+        if not notion_db.couple_update_source_id(pid, txn["fingerprint"]):
+            continue
+        if notion_db.transaction_add(txn):
+            added += 1
+        time.sleep(0.4)
+    return {"added": added, "linked": linked, "review": len(plan["review"])}
+
+
 def backfill(limit=1000):
     """舊名保留給 /admin/couple-backfill。"""
     st = rescan(limit)

@@ -7,7 +7,7 @@
 時段（台北時間）：
   06:50  OwnTracks 整理昨天、每日報、轉帳信補抓（只有週一）
   09:00  待辦早上提醒、LINE 額度、找重複發票
-  15:00  記帳同步 → 載具發票 → 共同帳本重掃 → 來源補標 → 大類補標
+  15:00  記帳同步 → 載具發票 → 共同帳本重掃 → 共同帳本補進交易明細（三天一次）→ 來源補標 → 大類補標
   21:00  （只剩每班共用的工作）
 每個時段都順便跑：重要 Gmail 轉發、Notion 打勾記共同帳本、發票人工確認。
 
@@ -183,6 +183,12 @@ def couple_rescan():
     return couple_ledger.rescan()
 
 
+def couple_to_txn():
+    """共同帳本手打的帳補進交易明細（三天一次，日子不對函式自己跳過）。"""
+    import couple_ledger
+    return couple_ledger.to_transactions()
+
+
 def sources_backfill():
     import sources
     return sources.backfill()
@@ -224,6 +230,7 @@ def plan(slot):
             ("記帳同步", finance, ()),
             ("載具發票", einvoice, ()),
             ("共同帳本重掃", couple_rescan, ()),
+            ("共同帳本補進交易明細（三天一次）", couple_to_txn, ()),
             ("來源補標", sources_backfill, ()),
             ("大類補標", taxonomy_backfill, ()),
         ],
