@@ -42,8 +42,31 @@ def test_previous_slot_wraps_to_yesterday():
 
 
 def test_every_slot_has_a_plan():
+    # 2100 那班的「明天預告」2026-11-29 停掉，只剩每班共用的工作，所以可以是空的
     for slot in jobs.SLOTS:
+        assert isinstance(jobs.plan(slot), list)
+    for slot in ("0650", "0900", "1500"):
         assert jobs.plan(slot)
+
+
+def test_unused_jobs_stopped():
+    """2026-11-29 使用者要求停掉：明天預告、Notion 欄位收斂、圖文選單；轉帳補抓改每週一。"""
+    fns = [f for s in jobs.SLOTS for _, f, _ in jobs.plan(s)]
+    for gone in (jobs.couple_preview, jobs.notion_schema, jobs.richmenu, jobs.transfer_backfill):
+        assert gone not in fns
+    assert jobs.weekly_transfer_backfill in fns
+
+
+def test_transfer_backfill_only_on_monday(monkeypatch):
+    import tz_utils
+    from datetime import date
+    called = []
+    monkeypatch.setattr(jobs, "transfer_backfill", lambda: called.append(1) or "ran")
+    monkeypatch.setattr(tz_utils, "today_tpe", lambda: date(2026, 11, 29))  # 週日
+    assert jobs.weekly_transfer_backfill() == "今天不是週一，跳過"
+    monkeypatch.setattr(tz_utils, "today_tpe", lambda: date(2026, 11, 30))  # 週一
+    assert jobs.weekly_transfer_backfill() == "ran"
+    assert called == [1]
 
 
 def test_hut_reminders_stopped():

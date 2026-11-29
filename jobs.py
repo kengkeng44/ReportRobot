@@ -5,10 +5,10 @@
 改成網頁閒置就休眠，定時工作集中在 4 個時段一次跑完。
 
 時段（台北時間）：
-  06:50  山屋早上提醒（07:00 開放的先到先得）、OwnTracks 整理昨天、每日報、每日維護
+  06:50  OwnTracks 整理昨天、每日報、轉帳信補抓（只有週一）
   09:00  待辦早上提醒、LINE 額度、找重複發票
   15:00  記帳同步 → 載具發票 → 共同帳本重掃 → 來源補標 → 大類補標
-  21:00  情侶群組明天預告、山屋晚上提醒
+  21:00  （只剩每班共用的工作）
 每個時段都順便跑：重要 Gmail 轉發、Notion 打勾記共同帳本、發票人工確認。
 
 「提醒我」不跟時段走：Railway cron（UTC）`*/10 * * * *` 每 10 分鐘叫一次，
@@ -136,6 +136,14 @@ def transfer_backfill():
                              max_results=200)
 
 
+def weekly_transfer_backfill():
+    """一年份補抓每週一跑一次就夠：平常的記帳同步會抓新信，這個只是保險。"""
+    from tz_utils import today_tpe
+    if today_tpe().weekday() != 0:
+        return "今天不是週一，跳過"
+    return transfer_backfill()
+
+
 def line_quota():
     from line_quota import check_and_warn
     check_and_warn()
@@ -200,9 +208,11 @@ def plan(slot):
             # 山屋早上／晚上提醒 2026-11-25 使用者要求停掉（要恢復：加回 ("山屋早上提醒", hut_remind, ("morning",)) 排第一）
             ("OwnTracks 整理昨天", owntracks_nightly, ()),
             ("每日報", daily_report, ()),
-            ("Notion 欄位收斂", notion_schema, ()),
-            ("圖文選單", richmenu, ()),
-            ("轉帳信補抓", transfer_backfill, ()),
+            # 2026-11-29 使用者要求停掉每天跑的「Notion 欄位收斂」「圖文選單」：天天都是已是最新，
+            # 改程式／改選單後手動跑 `python -c "import notion_db; notion_db.ensure_all_dbs()"`、
+            # `python -c "import setup_richmenu; setup_richmenu.ensure_current()"`。
+            # 轉帳信補抓改每週一一次（weekly_transfer_backfill）。
+            ("轉帳信補抓（每週一）", weekly_transfer_backfill, ()),
         ],
         "0900": [
             ("待辦早上提醒", todo_morning, ()),
@@ -217,9 +227,9 @@ def plan(slot):
             ("來源補標", sources_backfill, ()),
             ("大類補標", taxonomy_backfill, ()),
         ],
-        "2100": [
-            ("明天預告", couple_preview, ()),
-        ],
+        # 明天預告 2026-11-29 使用者要求停掉（要恢復：加回 ("明天預告", couple_preview, ())）
+        # 這班只剩每班都會跑的 Gmail 轉發／打勾記共同帳本／發票人工確認。
+        "2100": [],
     }[slot]
     return steps
 
