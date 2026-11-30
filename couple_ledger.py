@@ -779,6 +779,9 @@ def to_transactions(today=None):
             continue
         if notion_db.transaction_add(txn):
             added += 1
+        else:
+            # 寫失敗要把來源ID 清掉，不然這列被當成已處理，下一輪也不會再補
+            notion_db.couple_update_source_id(pid, "")
         time.sleep(0.4)
     return {"added": added, "linked": linked, "review": len(plan["review"])}
 
