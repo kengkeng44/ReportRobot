@@ -82,14 +82,49 @@ def is_configured():
     return bool(_TOKEN and _PARENT_PAGE)
 
 
+_RATE_RETRIES = 3       # 被限流最多再試幾次
+_RATE_WAIT_CAP = 10     # 每次最多等幾秒：LINE 回覆有時效，不能卡太久
+
+
+def _retry_wait(err, attempt):
+    """照 Notion 給的 Retry-After 等；沒給就 1、2、4 秒。"""
+    try:
+        sec = float((getattr(err, "headers", None) or {}).get("retry-after"))
+    except (TypeError, ValueError):
+        sec = 2 ** attempt
+    return max(0.5, min(sec, _RATE_WAIT_CAP))
+
+
+def _make_client(**kw):
+    """notion_client.Client，但被限流（429）會等一下再送，不直接失敗。
+
+    只重試 429：Notion 保證限流的請求沒被處理，重送不會多寫一筆。
+    502/503 那種可能其實寫進去了，重送會重複，所以不碰。
+    """
+    import time
+    from notion_client import Client
+    from notion_client.errors import APIResponseError
+
+    class _RetryClient(Client):
+        def request(self, *a, **k):
+            for attempt in range(_RATE_RETRIES + 1):
+                try:
+                    return super().request(*a, **k)
+                except APIResponseError as e:
+                    if getattr(e, "status", None) != 429 or attempt == _RATE_RETRIES:
+                        raise
+                    time.sleep(_retry_wait(e, attempt))
+
+    return _RetryClient(**kw)
+
+
 def _get_client():
     global _client
     if not is_configured():
         return None
     if _client is None:
         try:
-            from notion_client import Client
-            _client = Client(auth=_TOKEN)
+            _client = _make_client(auth=_TOKEN)
         except Exception as e:
             print(f"[notion] client 建立失敗：{e}")
             return None
