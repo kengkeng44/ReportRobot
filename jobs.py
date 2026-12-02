@@ -154,6 +154,12 @@ def todo_morning():
     couple_calendar.run_morning_todos()
 
 
+def bank_balance():
+    """富邦對帳單（每月約 7 號寄）→ Notion 帳戶表，小帳本讀這張表顯示餘額。"""
+    import bank_statement
+    return bank_statement.sync()
+
+
 def ledger_dedup():
     import einvoice_ledger
     report = einvoice_ledger.dedup()
@@ -224,6 +230,7 @@ def plan(slot):
             ("待辦早上提醒", todo_morning, ()),
             ("LINE 額度", line_quota, ()),
             ("找重複發票", ledger_dedup, ()),
+            ("富邦帳戶餘額", bank_balance, ()),
         ],
         # 順序有關係：記帳 → 載具發票補品項 → 共同帳本重掃 → 來源 → 大類（要品項才分得出來）
         "1500": [
@@ -251,16 +258,7 @@ def run(slot, now=None):
     _step("重要 Gmail 轉發", gmail_forward, since)
     _step("Notion 打勾記共同帳本", couple_sync_checked)
     _step("發票人工確認", invoice_review)
-    _step("富邦對帳單讀一次（一次性）", _bank_probe_once, now)
     print(f"[jobs] 時段 {slot} 結束", flush=True)
-
-
-def _bank_probe_once(now):
-    """2026-12-02 一次性，確認富邦對帳單版面後拿掉。"""
-    import bank_statement
-    from line_sender import push_to_user_sync
-    since, until = bank_statement.JOBS_PROBE_WINDOW
-    return bank_statement.auto_probe_once(push_to_user_sync, now=now, since=since, until=until)
 
 
 def main(argv):

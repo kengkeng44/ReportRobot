@@ -1,7 +1,8 @@
 """台北富邦銀行每月對帳單（Gmail 附件 PDF，身分證字號加密）→ 帳戶餘額。
 
-2026-12-02 第一版只「讀一次看看」：解密最新一期，把提到餘額的那幾行回給本人，
-確認 PDF 版面後才寫正式解析、再接進淨值的「現金」。
+2026-12-02：LINE「富邦對帳單」回報提到餘額的行（probe）；
+sync() 每天 09:00 看有沒有新一期，有就把台幣／外幣活存餘額寫進 Notion「帳戶」表，
+小帳本讀那張表顯示富邦餘額。
 
 密碼放 Railway 環境變數，名稱不確定使用者用哪個，依序試 PASSWORD_ENVS，
 回報只說是哪個變數名稱成功，不回密碼本身。
@@ -41,7 +42,12 @@ def candidate_passwords(env=None):
         val = (env.get(name) or "").strip()
         if not val:
             continue
-        for v in (val, val.upper()):
+        # Infisical 的 PDF_PASSWORD_PREFIX 是證券對帳單用的（身分證＋4 碼），
+        # 銀行對帳單只要前 10 碼身分證 —— 2026-12-02 實測
+        tries = [val, val.upper()]
+        if len(val) > 10 and _ID_RE.match(val[:10]):
+            tries.append(val[:10].upper())
+        for v in tries:
             if v not in seen:
                 seen.add(v)
                 out.append((name, v))
@@ -154,31 +160,87 @@ def probe(service=None, env=None):
     return "\n".join(head + ["", "提到餘額的行（帳號只留末 4 碼）："] + lines[:_MAX_LINES]) + more
 
 
-# 2026-12-02 一次性：使用者沒空打指令，部署後自動讀一次推給本人。
-# 休眠醒來會再跑，所以只在這個時間以前跑；確認版面後整段拿掉。
-AUTO_PROBE_UNTIL = "2026-12-02T20:45:00+08:00"
+# ───────────────────────── 餘額解析 → Notion ─────────────────────────
+
+_NUM = r"([\d,]+\.\d{2})"
+_PERIOD_RE = re.compile(r"對帳單期間[:：]\s*(\d{4})/(\d{1,2})/(\d{1,2})\s*~\s*(\d{4})/(\d{1,2})/(\d{1,2})")
+# 明細表一列：活期存款 淡水 ****0003****79 TWD 939.00（帳號富邦自己就遮了一部分）
+_ROW_RE = re.compile(r"^(活期存款|活期儲蓄存款|外幣活期)\s+\S+\s+([\d*＊]{6,})\s+([A-Z]{3})\s+" + _NUM)
 
 
-# jobs 服務的變數可能跟網頁服務不同（使用者可能直接加在 jobs 上），
-# 所以今晚 21:00 那班 jobs 也讀一次。21:50 那次不跑，免得推兩則。
-JOBS_PROBE_WINDOW = ("2026-12-02T20:55:00+08:00", "2026-12-02T21:30:00+08:00")
+def _money(s):
+    return float(s.replace(",", ""))
 
 
-def auto_probe_once(push, now=None, since=None, until=AUTO_PROBE_UNTIL):
-    from datetime import datetime
-    now = now or datetime.now().astimezone()
-    if since and now < datetime.fromisoformat(since):
+def parse_balances(text):
+    """對帳單全文 → {"period_end": date, "accounts": [...], "fx_twd", "total"}；看不懂回 None。
+
+    accounts 每個：{"kind": "台幣"/"外幣", "currency", "last4", "balance"}。
+    """
+    from datetime import date
+    m = _PERIOD_RE.search(text or "")
+    if not m:
         return None
-    if now >= datetime.fromisoformat(until):
+    period_end = date(int(m.group(4)), int(m.group(5)), int(m.group(6)))
+    accounts = []
+    for raw in text.splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        r = _ROW_RE.match(line)
+        if r:
+            accounts.append({
+                "kind": "外幣" if r.group(1) == "外幣活期" else "台幣",
+                "currency": r.group(3),
+                # 帳號中段被遮，只取最後一段沒遮的數字（最多 4 碼）
+                "last4": re.search(r"(\d{1,4})$", r.group(2)).group(1),
+                "balance": _money(r.group(4)),
+            })
+
+    def _total(label):
+        t = re.search(r"^" + label + r"\s+" + _NUM, text, re.M)
+        return _money(t.group(1)) if t else None
+
+    if not accounts:
         return None
-    admin = os.environ.get("ADMIN_LINE_USER_ID", "")
-    if not admin:
-        return None
-    try:
-        text = probe()
-        if since:
-            text = "（jobs 服務讀的）\n" + text
-    except Exception as e:
-        text = f"🏦 讀富邦對帳單失敗：{type(e).__name__}: {str(e)[:150]}"
-    push(admin, text)
-    return text
+    return {
+        "period_end": period_end,
+        "accounts": accounts,
+        "twd": _total("台幣存款"),
+        "fx_twd": _total("外幣存款"),
+        "total": _total("存款"),
+    }
+
+
+def sync(service=None, env=None, upsert=None):
+    """最新一期富邦對帳單 → Notion 帳戶表。同一期同金額 upsert 回 same，不會重寫。"""
+    if upsert is None:
+        import notion_db
+        upsert = notion_db.account_balance_upsert
+    passwords = candidate_passwords(env)
+    if not passwords:
+        return "沒有對帳單密碼變數，跳過"
+    if service is None:
+        from gmail_reader import get_gmail_service
+        service = get_gmail_service()
+    subject, pdf = fetch_latest_pdf(service)
+    if not subject or not pdf:
+        return "找不到富邦對帳單"
+    name, text, _ = decrypt_text(pdf, passwords)
+    if not name:
+        raise RuntimeError(f"「{subject}」解不開（試過 {len(passwords)} 組密碼）")
+    data = parse_balances(text)
+    if not data:
+        raise RuntimeError(f"「{subject}」解開了但看不懂版面")
+    out = []
+    accts = data["accounts"]
+    fx_count = sum(a["kind"] == "外幣" for a in accts)
+    for a in accts:
+        if a["kind"] == "台幣":
+            twd, label = a["balance"], f"台北富邦 活存 ...{a['last4']}"
+        else:
+            # 外幣只有一個幣別時，折合台幣直接用對帳單的「外幣存款」總計
+            twd = data["fx_twd"] if fx_count == 1 else None
+            label = f"台北富邦 外幣活存 {a['currency']} ...{a['last4']}"
+        res = upsert(label, "台北富邦", "存款", a["currency"], a["last4"],
+                     a["balance"], twd, data["period_end"])
+        out.append(f"{label} {a['balance']:,.2f}：{res}")
+    return f"{subject}（{data['period_end']}）\n" + "\n".join(out)

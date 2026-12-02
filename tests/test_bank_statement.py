@@ -124,27 +124,53 @@ def test_hint_names_only_names():
     assert bs.hint_names(env) == ["FUBON_PWD", "ID_NO"]
 
 
-def test_auto_probe_respects_deadline(monkeypatch):
-    from datetime import datetime
-    sent = []
-    monkeypatch.setenv("ADMIN_LINE_USER_ID", "U1")
-    monkeypatch.setattr(bs, "probe", lambda: "ok")
-    late = datetime.fromisoformat("2026-12-03T00:00:00+08:00")
-    assert bs.auto_probe_once(lambda u, t: sent.append(t), now=late) is None and not sent
-    early = datetime.fromisoformat("2026-12-02T19:00:00+08:00")
-    assert bs.auto_probe_once(lambda u, t: sent.append((u, t)), now=early) == "ok"
-    assert sent == [("U1", "ok")]
+def test_candidate_passwords_id_prefix_of_longer_value():
+    # 證券用的變數是身分證＋4 碼，銀行對帳單只要前 10 碼
+    got = [v for _, v in bs.candidate_passwords({"PDF_PASSWORD_PREFIX": "a1234567890101"})]
+    assert "A123456789" in got
 
 
-def test_jobs_window(monkeypatch):
-    from datetime import datetime
-    sent = []
-    monkeypatch.setenv("ADMIN_LINE_USER_ID", "U1")
-    monkeypatch.setattr(bs, "probe", lambda: "ok")
-    since, until = bs.JOBS_PROBE_WINDOW
-    push = lambda u, t: sent.append(t)
-    for t in ("2026-12-02T15:00:00+08:00", "2026-12-02T21:50:00+08:00"):
-        assert bs.auto_probe_once(push, now=datetime.fromisoformat(t), since=since, until=until) is None
-    out = bs.auto_probe_once(push, now=datetime.fromisoformat("2026-12-02T21:00:00+08:00"),
-                             since=since, until=until)
-    assert out.startswith("（jobs 服務讀的）") and len(sent) == 1
+_SAMPLE = """對帳單期間：2026/10/01~2026/10/31
+資產 本月餘額(折合台幣) 貸款 本月餘額(折合台幣)
+存款 1,132.00 分期型房貸 -
+台幣存款 939.00 循環型貸款 -
+外幣存款 193.00 信用貸款 -
+帳戶種類 分行 帳號 幣別 存單號碼 餘額 起存日 到期日 計息方式 定存利率 備註
+活期存款 淡水 ****0003****79 TWD 939.00
+台幣存款總計 939.00
+外幣活期 淡水 ****0003****79 USD 5.92
+"""
+
+
+def test_parse_balances():
+    from datetime import date
+    d = bs.parse_balances(_SAMPLE)
+    assert d["period_end"] == date(2026, 10, 31)
+    assert d["total"] == 1132.0 and d["twd"] == 939.0 and d["fx_twd"] == 193.0
+    assert d["accounts"] == [
+        {"kind": "台幣", "currency": "TWD", "last4": "79", "balance": 939.0},
+        {"kind": "外幣", "currency": "USD", "last4": "79", "balance": 5.92},
+    ]
+
+
+def test_parse_balances_unknown_layout():
+    assert bs.parse_balances("沒有期間") is None
+    assert bs.parse_balances("對帳單期間：2026/10/01~2026/10/31\n沒有帳戶") is None
+
+
+def test_sync_writes_each_account(monkeypatch):
+    calls = []
+    monkeypatch.setattr(bs, "fetch_latest_pdf", lambda svc: ("台北富邦銀行2026年10月銀行對帳單", b"pdf"))
+    monkeypatch.setattr(bs, "decrypt_text", lambda pdf, pw: ("PDF_PASSWORD", _SAMPLE, 4))
+    out = bs.sync(service=object(), env={"PDF_PASSWORD": "A123456789"},
+                  upsert=lambda *a: calls.append(a) or "created")
+    assert [c[0] for c in calls] == ["台北富邦 活存 ...79", "台北富邦 外幣活存 USD ...79"]
+    assert calls[0][5:7] == (939.0, 939.0) and calls[1][5:7] == (5.92, 193.0)
+    assert "created" in out
+
+
+def test_sync_raises_when_undecryptable(monkeypatch):
+    monkeypatch.setattr(bs, "fetch_latest_pdf", lambda svc: ("s", b"pdf"))
+    monkeypatch.setattr(bs, "decrypt_text", lambda pdf, pw: (None, None, 0))
+    with pytest.raises(RuntimeError):
+        bs.sync(service=object(), env={"PDF_PASSWORD": "x"}, upsert=lambda *a: "x")

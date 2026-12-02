@@ -318,6 +318,8 @@ _SCHEMAS = {
         "幣別": _select(("TWD", "default"), ("USD", "green")),
         "末四碼": {"rich_text": {}},
         "目前餘額": {"number": {"format": "number"}},
+        # 外幣帳戶「目前餘額」是原幣，這欄是對帳單上的折合台幣（小帳本加總用）
+        "折合台幣": {"number": {"format": "number"}},
         "歸屬Gmail": _select(("renhezheng44", "blue"), ("jenho.cheng", "purple")),
         "餘額更新時間": {"date": {}},
     },
@@ -3022,6 +3024,48 @@ def holdings_load(limit=100):
     except Exception as e:
         print(f"[notion] holdings_load 失敗：{e}")
         return []
+
+
+def account_balance_upsert(name, bank, kind, currency, last4, balance, twd, asof):
+    """帳戶表一個帳戶一列（用名稱認），餘額照對帳單覆寫。asof 是 date。
+
+    回 "updated"／"created"／"same"（同一期已寫過）／None（失敗）。
+    """
+    db_id = get_or_create_db("帳戶")
+    client = _get_client()
+    if not db_id or not client:
+        return None
+    props = {
+        "銀行": _rich(bank),
+        "類型": _prop_select(kind),
+        "幣別": _prop_select(currency),
+        "末四碼": _rich(last4),
+        "目前餘額": _prop_number(balance),
+        "折合台幣": _prop_number(twd),
+        "歸屬Gmail": _prop_select("renhezheng44"),
+        "餘額更新時間": _prop_date(asof),
+    }
+    props = {k: v for k, v in props.items() if v is not None}
+    try:
+        res = client.databases.query(
+            database_id=db_id,
+            filter={"property": "名稱", "title": {"equals": name}},
+            page_size=1,
+        )
+        hit = (res.get("results") or [None])[0]
+        if hit:
+            old = hit.get("properties") or {}
+            same = (_read_date(old, "餘額更新時間") or "")[:10] == asof.isoformat()                 and _read_number(old, "目前餘額") == balance                 and _read_number(old, "折合台幣") == twd
+            if same:
+                return "same"
+            client.pages.update(page_id=hit["id"], properties=props)
+            return "updated"
+        props["名稱"] = {"title": [{"text": {"content": name}}]}
+        client.pages.create(parent={"database_id": db_id}, properties=props)
+        return "created"
+    except Exception as e:
+        print(f"[notion] account_balance_upsert 失敗：{e}")
+        return None
 
 
 def networth_upsert(day, cash=None, stock=None, card_due=None, net=None):
