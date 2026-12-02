@@ -2939,12 +2939,15 @@ def holdings_sync(rows):
         return 0, 0
 
     existing = {}
+    existing_market = {}
     try:
         res = client.databases.query(database_id=db_id, page_size=100)
         for r in res.get("results", []):
-            code = _read_title(r.get("properties", {}) or {}, "代號")
+            props0 = r.get("properties", {}) or {}
+            code = _read_title(props0, "代號")
             if code:
                 existing[code] = r["id"]
+                existing_market[code] = ((props0.get("市場") or {}).get("select") or {}).get("name")
     except Exception as e:
         print(f"[notion] 讀取既有持倉失敗：{e}")
         return 0, 0
@@ -2984,6 +2987,22 @@ def holdings_sync(rows):
                 created += 1
         except Exception as e:
             print(f"[notion] 持倉寫入失敗 {code}：{e}")
+
+    # 賣光的股票不會出現在 rows，舊列就一直留著賣之前的股數（2026-12-02 00631L 11/30 全賣還顯示 2000 股）。
+    # 歸零不刪（保留頁面上的註解）；只處理這次有資料的市場，免得某個市場的信沒抓到就整批歸零。
+    seen = {r.get("ticker") for r in rows if r.get("ticker")}
+    markets = {"US" if r.get("is_us") else "TW" for r in rows if r.get("ticker")}
+    for code, page_id in existing.items():
+        if code in seen or existing_market.get(code) not in markets:
+            continue
+        try:
+            client.pages.update(page_id=page_id, properties={
+                "股數": {"number": 0}, "市值": {"number": 0}, "未實現損益": {"number": 0},
+                "更新時間": {"date": {"start": now}},
+            })
+            updated += 1
+        except Exception as e:
+            print(f"[notion] 持倉歸零失敗 {code}：{e}")
 
     return updated, created
 

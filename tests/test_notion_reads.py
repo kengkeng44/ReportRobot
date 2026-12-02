@@ -148,3 +148,32 @@ def test_holdings_load_puts_valueless_last(monkeypatch):
     _install(monkeypatch, rows)
 
     assert [r["ticker"] for r in notion_db.holdings_load()] == ["B", "A"]
+
+
+# ── 賣光的持股要歸零 ──────────────────────────────────────
+
+class _Pages:
+    def __init__(self):
+        self.updates = []
+
+    def update(self, page_id, properties):
+        self.updates.append((page_id, properties))
+
+    def create(self, parent, properties):
+        raise AssertionError("不該新增")
+
+
+def _held(code, market, page_id):
+    return {"id": page_id, "properties": {"代號": {"title": [{"plain_text": code}]},
+                                          "市場": {"select": {"name": market}}}}
+
+
+def test_holdings_sync_zeroes_sold_out_only_in_markets_present(monkeypatch):
+    dbs = _install(monkeypatch, [_held("2330", "TW", "p1"), _held("00631L", "TW", "p2"), _held("AAPL", "US", "p3")])
+    pages = _Pages()
+    notion_db._client.pages = pages
+    notion_db.holdings_sync([{"ticker": "2330", "shares": 10, "current": 2310, "avg": 2242.6, "is_us": False}])
+    by_id = {pid: props for pid, props in pages.updates}
+    assert by_id["p2"]["股數"] == {"number": 0} and by_id["p2"]["市值"] == {"number": 0}
+    assert "p3" not in by_id          # 這次沒有美股資料 → 不動美股
+    assert by_id["p1"]["股數"] == {"number": 10}
