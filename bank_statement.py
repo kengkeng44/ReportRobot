@@ -159,16 +159,25 @@ def probe(service=None, env=None):
 AUTO_PROBE_UNTIL = "2026-12-02T20:45:00+08:00"
 
 
-def auto_probe_once(push, now=None):
+# jobs 服務的變數可能跟網頁服務不同（使用者可能直接加在 jobs 上），
+# 所以今晚 21:00 那班 jobs 也讀一次。21:50 那次不跑，免得推兩則。
+JOBS_PROBE_WINDOW = ("2026-12-02T20:55:00+08:00", "2026-12-02T21:30:00+08:00")
+
+
+def auto_probe_once(push, now=None, since=None, until=AUTO_PROBE_UNTIL):
     from datetime import datetime
     now = now or datetime.now().astimezone()
-    if now >= datetime.fromisoformat(AUTO_PROBE_UNTIL):
+    if since and now < datetime.fromisoformat(since):
+        return None
+    if now >= datetime.fromisoformat(until):
         return None
     admin = os.environ.get("ADMIN_LINE_USER_ID", "")
     if not admin:
         return None
     try:
         text = probe()
+        if since:
+            text = "（jobs 服務讀的）\n" + text
     except Exception as e:
         text = f"🏦 讀富邦對帳單失敗：{type(e).__name__}: {str(e)[:150]}"
     push(admin, text)

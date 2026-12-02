@@ -251,7 +251,16 @@ def run(slot, now=None):
     _step("重要 Gmail 轉發", gmail_forward, since)
     _step("Notion 打勾記共同帳本", couple_sync_checked)
     _step("發票人工確認", invoice_review)
+    _step("富邦對帳單讀一次（一次性）", _bank_probe_once, now)
     print(f"[jobs] 時段 {slot} 結束", flush=True)
+
+
+def _bank_probe_once(now):
+    """2026-12-02 一次性，確認富邦對帳單版面後拿掉。"""
+    import bank_statement
+    from line_sender import push_to_user_sync
+    since, until = bank_statement.JOBS_PROBE_WINDOW
+    return bank_statement.auto_probe_once(push_to_user_sync, now=now, since=since, until=until)
 
 
 def main(argv):

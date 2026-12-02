@@ -134,3 +134,17 @@ def test_auto_probe_respects_deadline(monkeypatch):
     early = datetime.fromisoformat("2026-12-02T19:00:00+08:00")
     assert bs.auto_probe_once(lambda u, t: sent.append((u, t)), now=early) == "ok"
     assert sent == [("U1", "ok")]
+
+
+def test_jobs_window(monkeypatch):
+    from datetime import datetime
+    sent = []
+    monkeypatch.setenv("ADMIN_LINE_USER_ID", "U1")
+    monkeypatch.setattr(bs, "probe", lambda: "ok")
+    since, until = bs.JOBS_PROBE_WINDOW
+    push = lambda u, t: sent.append(t)
+    for t in ("2026-12-02T15:00:00+08:00", "2026-12-02T21:50:00+08:00"):
+        assert bs.auto_probe_once(push, now=datetime.fromisoformat(t), since=since, until=until) is None
+    out = bs.auto_probe_once(push, now=datetime.fromisoformat("2026-12-02T21:00:00+08:00"),
+                             since=since, until=until)
+    assert out.startswith("（jobs 服務讀的）") and len(sent) == 1
