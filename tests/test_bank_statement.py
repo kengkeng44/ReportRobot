@@ -104,3 +104,9 @@ def test_probe_reads_pdf(tmp_path):
 def test_command_parses_and_is_admin_only(text):
     assert cr.parse(text)[0] == "bank_statement"
     assert "bank_statement" in cr._ADMIN_KINDS
+
+
+def test_candidate_passwords_finds_any_fubon_name():
+    env = {"FUBAN_PWD": "x1", "Fubon_Statement": "y2", "OTHER": "z"}
+    names = [n for n, _ in bs.candidate_passwords(env)]
+    assert "FUBAN_PWD" in names and "Fubon_Statement" in names and "OTHER" not in names

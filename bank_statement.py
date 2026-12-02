@@ -25,7 +25,9 @@ def candidate_passwords(env=None):
     """[(變數名稱, 密碼)]，同一個值只試一次；英文字母一律大寫（富邦信上寫的）。"""
     env = os.environ if env is None else env
     out, seen = [], set()
-    for name in PASSWORD_ENVS:
+    # 名稱裡有 FUBON／FUBAN（拼法不一定）的變數也算，排在固定名稱前面
+    extra = sorted(k for k in env if re.search(r"FUB[OA]N", k.upper()) and k not in PASSWORD_ENVS)
+    for name in (*extra, *PASSWORD_ENVS):
         val = (env.get(name) or "").strip()
         if not val:
             continue
@@ -116,7 +118,7 @@ def probe(service=None, env=None):
     """讀最新一期對帳單，回給 LINE 的文字。不寫任何東西。"""
     passwords = candidate_passwords(env)
     if not passwords:
-        return ("🏦 Railway 上找不到對帳單密碼。\n變數名稱用其中一個："
+        return ("🏦 Railway 上找不到對帳單密碼。\n變數名稱要含 FUBON，或用其中一個："
                 + "、".join(PASSWORD_ENVS))
     if service is None:
         from gmail_reader import get_gmail_service
