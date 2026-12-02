@@ -64,6 +64,8 @@ _RECENT_KEYWORDS = {"最近交易", "最近消費", "近期交易", "recent"}
 _LATEST_DAY_KEYWORDS = {"最新消費", "最近一天消費", "昨天花多少", "今天花多少"}
 _CARD_KEYWORDS = {"卡費", "信用卡帳單", "帳單", "card"}
 _NETWORTH_KEYWORDS = {"淨值", "資產", "networth"}
+# 讀一次富邦銀行對帳單 PDF（admin-only，2026-12-02）
+_BANK_STATEMENT_KEYWORDS = {"富邦對帳單", "銀行餘額", "讀富邦對帳單"}
 _MANUAL_RE = re.compile(r"^(?:記一筆|記帳)\s*(.*)$")
 # 「品項 金額 [個人|單人|共同]」整句。品項要有中文且不以數字開頭：
 # 「2330」是查股票、「0050 0056」是聊天，都不該被當成一筆帳。
@@ -356,6 +358,8 @@ def parse(text):
         return ("whoami", None)
 
     # 個人 Gmail 財務查詢（admin-only）— /財務詳細 優先比對（含「財務」字也算詳細）
+    if cleaned in _BANK_STATEMENT_KEYWORDS:
+        return ("bank_statement", None)
     if cleaned in _FINANCE_DETAIL_KEYWORDS:
         return ("finance_overview_detail", None)
     if cleaned in _FINANCE_OVERVIEW_KEYWORDS:
@@ -468,7 +472,7 @@ _PERSONAL_KINDS = {"reminder_add", "reminder_list", "reminder_cancel",
                    "einvoice_items"}
 
 # Admin-only kinds（要 1 對 1 + LINE userId == ADMIN_LINE_USER_ID）
-_ADMIN_KINDS = {"finance_overview", "finance_overview_detail"}
+_ADMIN_KINDS = {"finance_overview", "finance_overview_detail", "bank_statement"}
 
 
 def _is_personal_chat(ctx):
@@ -1360,6 +1364,10 @@ def _dispatch(text, ctx, parsed):
         if kind == "finance_overview_detail":
             import finance_query
             return finance_query.format_overview(detailed=True)
+
+        if kind == "bank_statement":
+            import bank_statement
+            return bank_statement.probe()
 
         if kind == "whoami":
             uid = ctx.get("user_id") or "(unknown)"
