@@ -19,14 +19,24 @@ PASSWORD_ENVS = ("FUBON_BANK_PDF_PASSWORD", "FUBON_PDF_PASSWORD", "FUBON_PASSWOR
 
 _KEYWORDS = ("餘額", "存款", "合計", "總計", "資產", "結存", "對帳期間", "資料日期")
 _MAX_LINES = 40
+_ID_RE = re.compile(r"^[A-Za-z][12890]\d{8}$")
+_HINT_RE = re.compile(r"PASS|PWD|PDF|FUB|BANK|ID_?NO|IDNUM|SECRET", re.I)
+
+
+def hint_names(env=None):
+    """可能是密碼的變數「名稱」（不含值），解不開時給人看。"""
+    env = os.environ if env is None else env
+    return sorted(k for k in env if _HINT_RE.search(k) and env.get(k))
 
 
 def candidate_passwords(env=None):
     """[(變數名稱, 密碼)]，同一個值只試一次；英文字母一律大寫（富邦信上寫的）。"""
     env = os.environ if env is None else env
     out, seen = [], set()
-    # 名稱裡有 FUBON／FUBAN（拼法不一定）的變數也算，排在固定名稱前面
-    extra = sorted(k for k in env if re.search(r"FUB[OA]N", k.upper()) and k not in PASSWORD_ENVS)
+    # 名稱裡有 FUBON／FUBAN（拼法不一定）的變數、或值長得像身分證字號的變數也算，
+    # 排在固定名稱前面 —— 使用者取什麼名字都找得到（2026-12-02）
+    extra = sorted(k for k in env if k not in PASSWORD_ENVS and (
+        re.search(r"FUB[OA]N", k.upper()) or _ID_RE.match((env.get(k) or "").strip())))
     for name in (*extra, *PASSWORD_ENVS):
         val = (env.get(name) or "").strip()
         if not val:
@@ -131,7 +141,9 @@ def probe(service=None, env=None):
     name, text, pages = decrypt_text(pdf, passwords)
     if not name:
         tried = "、".join(dict.fromkeys(n for n, _ in passwords))
+        names = "、".join(hint_names(env)) or "（沒有）"
         return (f"🏦 「{subject}」解不開。\n試過的變數：{tried}\n"
+                f"這個服務上看起來像密碼的變數名稱：{names}\n"
                 "富邦的密碼是身分證字號（英文大寫），或你跟富邦約定的密碼。")
     lines = interesting_lines(text)
     head = [f"🏦 {subject}", f"✅ 用 {name} 解開，共 {pages} 頁，全文 {len(text)} 字"]
@@ -140,3 +152,24 @@ def probe(service=None, env=None):
         return "\n".join(head)
     more = f"\n…還有 {len(lines) - _MAX_LINES} 行" if len(lines) > _MAX_LINES else ""
     return "\n".join(head + ["", "提到餘額的行（帳號只留末 4 碼）："] + lines[:_MAX_LINES]) + more
+
+
+# 2026-12-02 一次性：使用者沒空打指令，部署後自動讀一次推給本人。
+# 休眠醒來會再跑，所以只在這個時間以前跑；確認版面後整段拿掉。
+AUTO_PROBE_UNTIL = "2026-12-02T20:45:00+08:00"
+
+
+def auto_probe_once(push, now=None):
+    from datetime import datetime
+    now = now or datetime.now().astimezone()
+    if now >= datetime.fromisoformat(AUTO_PROBE_UNTIL):
+        return None
+    admin = os.environ.get("ADMIN_LINE_USER_ID", "")
+    if not admin:
+        return None
+    try:
+        text = probe()
+    except Exception as e:
+        text = f"🏦 讀富邦對帳單失敗：{type(e).__name__}: {str(e)[:150]}"
+    push(admin, text)
+    return text

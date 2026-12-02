@@ -110,3 +110,27 @@ def test_candidate_passwords_finds_any_fubon_name():
     env = {"FUBAN_PWD": "x1", "Fubon_Statement": "y2", "OTHER": "z"}
     names = [n for n, _ in bs.candidate_passwords(env)]
     assert "FUBAN_PWD" in names and "Fubon_Statement" in names and "OTHER" not in names
+
+
+def test_candidate_passwords_finds_id_like_value_any_name():
+    env = {"MY_SECRET_THING": "a123456789", "LINE_TOKEN": "abc"}
+    got = bs.candidate_passwords(env)
+    assert ("MY_SECRET_THING", "A123456789") in got
+    assert all(n != "LINE_TOKEN" for n, _ in got)
+
+
+def test_hint_names_only_names():
+    env = {"FUBON_PWD": "x", "ID_NO": "y", "LINE_TOKEN": "z", "PDF_PASSWORD": ""}
+    assert bs.hint_names(env) == ["FUBON_PWD", "ID_NO"]
+
+
+def test_auto_probe_respects_deadline(monkeypatch):
+    from datetime import datetime
+    sent = []
+    monkeypatch.setenv("ADMIN_LINE_USER_ID", "U1")
+    monkeypatch.setattr(bs, "probe", lambda: "ok")
+    late = datetime.fromisoformat("2026-12-03T00:00:00+08:00")
+    assert bs.auto_probe_once(lambda u, t: sent.append(t), now=late) is None and not sent
+    early = datetime.fromisoformat("2026-12-02T19:00:00+08:00")
+    assert bs.auto_probe_once(lambda u, t: sent.append((u, t)), now=early) == "ok"
+    assert sent == [("U1", "ok")]

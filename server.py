@@ -73,6 +73,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[startup] reminders restore 失敗（非致命）：{e}")
         command_router.warm_caches()
+        # 一次性：部署後自動讀富邦對帳單推給本人（bank_statement.AUTO_PROBE_UNTIL 前）
+        try:
+            import bank_statement
+            from line_sender import push_to_user_sync
+            bank_statement.auto_probe_once(push_to_user_sync)
+        except Exception as e:
+            print(f"[startup] 富邦對帳單自動讀取失敗（非致命）：{e}")
 
     threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
     yield
