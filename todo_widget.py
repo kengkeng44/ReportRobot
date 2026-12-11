@@ -5,6 +5,7 @@ iPhone 的 Scriptable 小工具打 GET /widget/todos 拿這份 JSON 自己畫
 用儀表板，只能給它一份整理好的資料。
 
 「緊急」＝ 優先度 P0，或今天到期、已經逾期（P1 不算）。
+「最重要前三件」（top）＝ 逾期／今天到期的先，再看優先度 P0→P3→未設，再看誰先到期。
 build() 是純函式：輸入沒做完的待辦和已完成的 (專案, 歸屬)，輸出 dict，
 不碰 Notion 也就能直接測。
 """
@@ -65,6 +66,14 @@ def build(open_todos, done_rows, today, who=None, limit=8):
 
     urgent.sort(key=rank)
 
+    def importance(t):
+        due = _deadline(t)
+        overdue = 0 if (due and due <= today) else 1
+        prio = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}.get(t.get("priority"), 4)
+        return (overdue, prio, due or today.replace(year=today.year + 10), t["id"])
+
+    top = sorted(open_todos, key=importance)[:3]
+
     stats = {}
     for t in open_todos:
         name = t.get("project")
@@ -92,8 +101,31 @@ def build(open_todos, done_rows, today, who=None, limit=8):
              "project": t.get("project") or "", "owner": t.get("owner") or "共同"}
             for t, why in urgent[:limit]
         ],
+        "top": [
+            {"id": t["id"], "text": t["text"], "priority": t.get("priority") or "",
+             "due": _due_label(_deadline(t), today),
+             "project": t.get("project") or "", "owner": t.get("owner") or "共同"}
+            for t in top
+        ],
         "projects": projects,
     }
+
+
+_WEEK = "一二三四五六日"
+
+
+def _due_label(due, today):
+    """小工具上的到期字樣：逾期 N 天／今天／明天／12/15 週二；沒日期回空字串。"""
+    if not due:
+        return ""
+    n = (due - today).days
+    if n < 0:
+        return f"逾期 {-n} 天"
+    if n == 0:
+        return "今天"
+    if n == 1:
+        return "明天"
+    return f"{due.month}/{due.day} 週{_WEEK[due.weekday()]}"
 
 
 def _done_rows(owner_key):

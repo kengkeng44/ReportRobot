@@ -81,3 +81,19 @@ def test_endpoint_needs_its_own_token(client, monkeypatch):
     assert client.get("/widget/todos", headers={"X-Widget-Token": "a1"}).status_code == 403
     r = client.get("/widget/todos?who=仁和", headers={"X-Widget-Token": "w1"})
     assert r.status_code == 200 and r.json() == {"who": "仁和"}
+
+
+def test_top3_overdue_first_then_priority_then_due():
+    items = OPEN + [_t(58, "英文作業", priority="P1", start=date(2026, 11, 10))]
+    out = todo_widget.build(items, DONE, TODAY)
+    assert [(t["text"], t["due"]) for t in out["top"]] == [
+        ("逾期的事", "逾期 3 天"),
+        ("預約銀行", "今天"),
+        ("還書", ""),
+    ]
+    out = todo_widget.build([x for x in items if x["id"] not in (30, 13, 41)], DONE, TODAY)
+    assert [(t["text"], t["priority"], t["due"]) for t in out["top"]] == [
+        ("英文作業", "P1", "11/10 週二"),
+        ("修 Wi-Fi", "P1", ""),
+        ("Remote Control", "P1", ""),
+    ]

@@ -1,5 +1,6 @@
 // 待辦小工具（iPhone 桌面，Scriptable）
-// 顯示：還沒做完的緊急事（逾期、今天到期、P0；P1 不算）＋ 各專案進度。點一下打開待辦儀表板。
+// 顯示：最重要的前三件待辦 ＋ 緊急事（大型才有）＋ 各專案進度。點一下打開待辦儀表板。
+// 「最重要」＝ 逾期／今天到期的先，再看優先度 P0→P3→未設，再看誰先到期。
 //
 // 設定方式見 docs/widget/README.md。只要改下面兩行：
 const TOKEN = "貼上 Railway 的 WIDGET_TOKEN";
@@ -97,6 +98,32 @@ function addUrgent(col, data, max) {
   if (more > 0) text(col, `還有 ${more} 件…`, Font.systemFont(11), C.muted);
 }
 
+function prioColor(p) {
+  return p === "P0" || p === "P1" ? C.red : p === "P2" ? C.orange : C.muted;
+}
+
+function addTop(col, data, compact) {
+  const top = data.top || [];
+  text(col, "⭐ 最重要 3 件", Font.boldSystemFont(13), C.ink);
+  col.addSpacer(4);
+  if (!top.length) {
+    text(col, "全部做完了 🎉", Font.systemFont(12), C.muted);
+    return;
+  }
+  top.forEach((t, i) => {
+    const row = col.addStack();
+    row.centerAlignContent();
+    text(row, `${i + 1}. ${t.text}`, Font.systemFont(compact ? 11 : 12), C.ink);
+    const tag = [t.priority, t.due].filter(Boolean).join(" ");
+    if (tag && !compact) {
+      row.addSpacer(4);
+      const late = t.due.startsWith("逾期") || t.due === "今天";
+      text(row, tag, Font.mediumSystemFont(11), late ? C.red : prioColor(t.priority));
+    }
+    col.addSpacer(3);
+  });
+}
+
 function addProjects(col, data, max, barWidth) {
   text(col, "📁 專案進度", Font.boldSystemFont(13), C.ink);
   col.addSpacer(4);
@@ -133,9 +160,7 @@ async function build() {
   }
 
   if (size === "small") {
-    text(w, `${who}・緊急`, Font.mediumSystemFont(12), C.muted);
-    text(w, String(data.urgent_count), Font.boldSystemFont(36), data.urgent_count ? C.red : C.green);
-    for (const u of data.urgent.slice(0, 2)) text(w, `• ${u.text}`, Font.systemFont(11), C.ink);
+    addTop(w, data, true);
     w.addSpacer();
     text(w, stale ? `舊資料 ${data.updated}` : `${data.open} 件待辦`, Font.systemFont(10), C.muted);
     return w;
@@ -153,13 +178,15 @@ async function build() {
     const left = body.addStack();
     left.layoutVertically();
     left.size = new Size(160, 0);
-    addUrgent(left, data, 4);
+    addTop(left, data, false);
     body.addSpacer(10);
     const right = body.addStack();
     right.layoutVertically();
     addProjects(right, data, 3, 110);
   } else {
-    addUrgent(w, data, 7);
+    addTop(w, data, false);
+    w.addSpacer(10);
+    addUrgent(w, data, 4);
     w.addSpacer(10);
     addProjects(w, data, 5, 290);
   }
