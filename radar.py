@@ -75,7 +75,7 @@ WATCH = [
     ("0050", "元大台灣50", "tw", "etf", "台灣市值前 50 大"),
 ]
 
-BENCH = {"tw": "^TWII", "us": "^GSPC", "vix": "^VIX"}
+BENCH = {"tw": "^TWII", "us": "^GSPC", "vix": "^VIX", "fx": "TWD=X"}  # fx：美股庫存換台幣用
 
 # 相對強度跟「所在市場」的大盤比：日股比日經、陸股比滬深 300…，不再只在候選池裡互比
 # 陸股：Yahoo 的 000300.SS 只有一天資料，改用追蹤滬深 300 的 ETF 510300.SS
@@ -162,6 +162,41 @@ def price_metrics(closes, volumes):
         if m[k] is not None:
             m[k] = round(m[k], 2)
     return m
+
+
+def series(closes, step=3, n=250):
+    """近一年收盤＋50／200 日線，每 step 天取一點，給明細的大走勢圖。
+    均線要往前多看 200 天才算得出整年，所以 _chart 抓兩年。算不出來的點給 None。"""
+    if not closes:
+        return None
+    start = max(0, len(closes) - n)
+    idx = list(range(len(closes) - 1, start - 1, -step))[::-1]
+
+    def ma(w):
+        return [round(sum(closes[i - w + 1:i + 1]) / w, 2) if i + 1 >= w else None for i in idx]
+    return {"px": [round(closes[i], 2) for i in idx], "ma50": ma(50), "ma200": ma(200)}
+
+
+def hold_list(raw):
+    """Notion「持倉」表（notion_db.holdings_load）→ [{c, n, m, shares, avg, cur}]。
+    股數 0 的是賣光的，不列。市場欄空白的舊資料用代號形狀猜。"""
+    import holdings
+    out = []
+    for r in raw or []:
+        c = str(r.get("ticker") or "").strip().upper()
+        sh = r.get("shares") or 0
+        if not c or sh <= 0:
+            continue
+        mkt = r.get("market") or holdings.guess_market(c)
+        out.append({"c": c, "n": r.get("display") or c, "m": "tw" if mkt == "TW" else "gl",
+                    "shares": sh, "avg": r.get("avg"), "cur": r.get("current")})
+    return out
+
+
+def hold_watch(hold, known):
+    """庫存裡不在候選池／追蹤名單的，補成跟 WATCH 一樣的格式一起抓價。00 開頭當 ETF。"""
+    return [(h["c"], h["n"], h["m"], "etf" if h["c"].startswith("00") else "stock", "庫存")
+            for h in hold if h["c"] not in known]
 
 
 def rank_rs(rows):
@@ -257,6 +292,7 @@ def _row(code, name, mkt, seg, role, prices, revenue):
     r = {"c": code, "n": name, "m": mkt, "g": seg, "role": role, "sym": sym}
     r.update(price_metrics(closes, vols))
     r["spark"] = [round(c, 2) for c in closes[-60:][::2]]  # 近 3 個月走勢小圖，30 點
+    r["y1"] = series(closes)
     return r
 
 
@@ -310,18 +346,23 @@ def assemble(prices, revenue, bench, extra=None):
         rows.append(r)
     rank_rs(rows)
     pool_raw = [r["rsraw"] for r in rows if r.get("rsraw") is not None]
-    watch = []
-    for code, name, mkt, kind, role in WATCH:
-        r = _row(code, name, mkt, None, role, prices, revenue)
-        if kind == "etf":
-            r["etf"] = True
-        _fundamentals(r, code, mkt, revenue, extra, etf=kind == "etf")
-        note = NOTES.get(code, {})
-        r["why"] = [{"t": t, "u": u} for t, u in note.get("why", [])]
-        r["links"] = _links(code, mkt, r["sym"])
-        r["rs"] = rs_vs_pool(pool_raw, r.get("rsraw"))
-        watch.append(r)
-    for r in rows + watch:
+
+    def side(lst):
+        out = []
+        for code, name, mkt, kind, role in lst:
+            r = _row(code, name, mkt, None, role, prices, revenue)
+            if kind == "etf":
+                r["etf"] = True
+            _fundamentals(r, code, mkt, revenue, extra, etf=kind == "etf")
+            note = NOTES.get(code, {})
+            r["why"] = [{"t": t, "u": u} for t, u in note.get("why", [])]
+            r["links"] = _links(code, mkt, r["sym"])
+            r["rs"] = rs_vs_pool(pool_raw, r.get("rsraw"))
+            out.append(r)
+        return out
+    watch = side(WATCH)
+    hold_rows = side(extra.get("hold_watch") or [])
+    for r in rows + watch + hold_rows:
         r.pop("rsraw", None)
     return {
         "at": datetime.now(TPE).strftime("%Y-%m-%d %H:%M"),
@@ -329,6 +370,9 @@ def assemble(prices, revenue, bench, extra=None):
         "stocks": rows,
         "watch": watch,
         "mine": MINE,
+        # 庫存是個人資料：存在伺服器的快照裡，render 時沒有密碼保護就拿掉
+        "hold": extra.get("hold") or [],
+        "holdRows": hold_rows,
         "missing": [r["c"] for r in rows + watch if r.get("px") is None],
     }
 
@@ -354,7 +398,7 @@ def _chart(sym):
     # 不走 http_utils 的重試：一檔掛掉就算了，不能讓整頁等 2+4+8 秒
     import requests
     r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}",
-                     params={"interval": "1d", "range": "1y"}, headers=UA, timeout=8)
+                     params={"interval": "1d", "range": "2y"}, headers=UA, timeout=8)
     if r.status_code != 200:
         return None
     res = (r.json().get("chart") or {}).get("result") or []
@@ -500,13 +544,26 @@ def _tw_all(codes):
         return list(ex.map(_tw_extra, codes))
 
 
+def _holdings():
+    """讀 Notion 持倉表（每天 15:30 finance_sync 寫的那張）。讀不到就當沒有，不影響雷達。"""
+    try:
+        import notion_db
+        return hold_list(notion_db.holdings_load())
+    except Exception as e:
+        print(f"[radar] 讀持倉失敗：{e}")
+        return []
+
+
 def collect():
-    tw_codes = [u[0] for u in UNIVERSE + WATCH if u[2] == "tw"]
-    indices = sorted({index_of(u[0], u[2]) for u in UNIVERSE + WATCH})
+    hold = _holdings()
+    hw = hold_watch(hold, {u[0] for u in UNIVERSE + WATCH})
+    everyone = UNIVERSE + WATCH + hw
+    tw_codes = [u[0] for u in everyone if u[2] == "tw"]
+    indices = sorted({index_of(u[0], u[2]) for u in everyone})
     with ThreadPoolExecutor(max_workers=12) as ex:
         rev = ex.submit(_revenue)
         tw = ex.submit(_tw_all, tw_codes)
-        got = list(ex.map(lambda u: _fetch_one(u[0], u[2]), UNIVERSE + WATCH))
+        got = list(ex.map(lambda u: _fetch_one(u[0], u[2]), everyone))
         bench = list(ex.map(lambda kv: (kv[0], _chart(kv[1])), BENCH.items()))
         idx = list(ex.map(lambda sym: (sym, _chart(sym)), indices))
         revenue = rev.result()
@@ -518,6 +575,8 @@ def collect():
         "yahoo": {c: yf[v[0]] for c, v in prices.items() if v[0] in yf},
         "eps": {c: e for c, e, _ in tw if e and (e[0] is not None or e[1])},
         "inst": {c: n for c, _, n in tw if n is not None},
+        "hold": hold,
+        "hold_watch": hw,
     }
     return prices, revenue, {k: (v[0] if v else []) for k, v in bench}, extra
 
@@ -585,9 +644,12 @@ def refresh():
         _lock.release()
 
 
-def render(payload):
+def render(payload, private=False):
+    """private=False 時拿掉庫存：頁面沒設密碼（RADAR_TOKEN）就是公開的，不能露出持股。"""
     with open(TEMPLATE_PATH, encoding="utf-8") as f:
         tpl = f.read()
+    if payload and not private:
+        payload = {**payload, "hold": [], "holdRows": []}
     blob = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     return tpl.replace("/*__RADAR_DATA__*/null", blob)
 

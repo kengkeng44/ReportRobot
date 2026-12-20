@@ -678,12 +678,15 @@ def _radar_auth(k):
 def radar_page(k: str = ""):
     """全球股市雷達（機器人賽道）。快照新的就秒開；舊了（過了當天 14:45）當場重抓約 20 秒。
 
-    只有公開行情、沒有個人資料。設了 RADAR_TOKEN 就要帶 ?k=。
+    「我的」分頁會列庫存（Notion 持倉表），那是個人資料，所以**只有設了 RADAR_TOKEN
+    才會送出**；沒設時頁面是公開的，庫存整塊拿掉、其餘照舊。設了就要帶 ?k=。
     """
     from fastapi.responses import HTMLResponse
     _radar_auth(k)
     import radar
-    return HTMLResponse(radar.render(radar.snapshot_fresh()), headers={"Cache-Control": "no-store"})
+    private = bool(os.environ.get("RADAR_TOKEN"))  # 走到這裡代表密碼已驗過
+    return HTMLResponse(radar.render(radar.snapshot_fresh(), private=private),
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/radar/refresh")

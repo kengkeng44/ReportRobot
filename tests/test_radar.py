@@ -143,3 +143,46 @@ def test_refresh_saves_snapshot_and_keeps_old_on_total_failure(tmp_path, monkeyp
 def test_render_without_snapshot():
     html = radar.render(None)
     assert "var RADAR=null;" in html
+
+
+def test_series_one_year_with_moving_averages():
+    closes = [float(i) for i in range(1, 501)]  # 兩年
+    y = radar.series(closes, step=3, n=250)
+    assert y["px"][-1] == 500.0 and len(y["px"]) == len(y["ma50"]) == len(y["ma200"])
+    assert y["ma200"][-1] == sum(range(301, 501)) / 200
+    assert None not in y["ma200"]  # 抓兩年，整年都畫得出 200 日線
+    assert radar.series([1.0, 2.0], step=1)["ma50"] == [None, None]
+    assert radar.series([]) is None
+
+
+def test_hold_list_skips_sold_out_and_guesses_market():
+    raw = [{"ticker": "2330", "display": "台積電", "market": "TW", "shares": 10, "avg": 2249.6, "current": 1465},
+           {"ticker": "00631L", "display": "元大台灣50正2", "market": "TW", "shares": 0},
+           {"ticker": "aapl", "display": "Apple", "market": None, "shares": 3, "avg": None},
+           {"ticker": "AU9901", "display": "臺銀金", "market": None, "shares": 1}]
+    got = radar.hold_list(raw)
+    assert [h["c"] for h in got] == ["2330", "AAPL", "AU9901"]
+    assert [h["m"] for h in got] == ["tw", "gl", "tw"]
+    hw = radar.hold_watch(got, {"2330"})
+    assert [w[0] for w in hw] == ["AAPL", "AU9901"] and hw[0][3] == "stock"
+
+
+def test_render_hides_holdings_unless_private():
+    d = {"at": "x", "regime": {}, "missing": [], "stocks": [],
+         "hold": [{"c": "2330", "shares": 10}], "holdRows": [{"c": "AAPL"}]}
+
+    def blob(html):
+        return json.loads(re.search(r"var RADAR=(.*?);\n</script>", html, re.S).group(1))
+    assert blob(radar.render(d))["hold"] == [] and blob(radar.render(d))["holdRows"] == []
+    assert blob(radar.render(d, private=True))["hold"][0]["c"] == "2330"
+    assert d["hold"]  # 不能改到快照本身
+
+
+def test_assemble_holdings_rows_not_counted_missing():
+    prices = {"2049": ("2049.TW", _rising(), [1000] * 260)}
+    extra = {"hold": [{"c": "AU9901", "n": "臺銀金", "m": "tw", "shares": 1}],
+             "hold_watch": [("AU9901", "臺銀金", "tw", "stock", "庫存")]}
+    d = radar.assemble(prices, {}, {"tw": _rising()}, extra)
+    assert d["holdRows"][0]["c"] == "AU9901" and "AU9901" not in d["missing"]
+    assert d["hold"][0]["shares"] == 1
+    assert d["stocks"][0]["y1"]["px"]
