@@ -66,10 +66,10 @@ UNIVERSE = [
 # MINE 是「追蹤」分頁的順序。候選池裡已有的（例如 NVDA）直接寫代號；
 # 不在池裡的放進 WATCH，跟候選池同一次抓價，但不參加推薦榜和 RS 排名。
 # kind: stock / etf（ETF 沒有營收、獲利、上修三燈）
-MINE = ["SPCX", "GOOGL", "AAPL", "NVDA", "2330", "0050"]
+MINE = ["SPCX", "GOOG", "AAPL", "NVDA", "2330", "0050"]
 WATCH = [
     ("SPCX", "SpaceX", "gl", "stock", "火箭發射、Starlink 衛星網路"),
-    ("GOOGL", "Google", "gl", "stock", "Alphabet：搜尋、YouTube、雲端、AI"),
+    ("GOOG", "Google", "gl", "stock", "Alphabet：搜尋、YouTube、雲端、AI"),
     ("AAPL", "Apple", "gl", "stock", "iPhone、Mac、服務"),
     ("2330", "台積電", "tw", "stock", "晶圓代工"),
     ("0050", "元大台灣50", "tw", "etf", "台灣市值前 50 大"),

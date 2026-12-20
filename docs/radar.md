@@ -29,7 +29,7 @@
 
 - **候選池**：`radar.py` 的 `UNIVERSE`，32 檔，依供應鏈位置分 6 組（視覺、AI 晶片、減速機、馬達、螺桿、整機）。
 - **我的追蹤**：`MINE` 是「追蹤」分頁的順序；不在候選池的股票放 `WATCH`。
-  - 目前：SpaceX（SPCX）、Google（GOOGL）、Apple（AAPL）、NVIDIA（NVDA，在候選池裡）、台積電（2330）、元大台灣50（0050）
+  - 目前：SpaceX（SPCX）、Google（GOOG）、Apple（AAPL）、NVIDIA（NVDA，在候選池裡）、台積電（2330）、元大台灣50（0050）
   - 追蹤股跟候選池同一次抓價，**不進推薦榜**，池內排名拿去跟候選池比（`rs_vs_pool`），相對強度燈跟所在市場大盤比。
   - **加一檔**：不在候選池的加進 `WATCH`（代號、名稱、tw/gl、stock/etf、說明），再把代號加進 `MINE`。台股不寫後綴，會自動試 .TW 再試 .TWO。
 

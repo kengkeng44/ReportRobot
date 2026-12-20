@@ -151,7 +151,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 0 4px}
 .sum div{background:var(--bg2);border-radius:10px;padding:10px 12px;display:grid;gap:2px}
 .sum .k{font-size:12px;color:var(--muted)}
-.sum .v{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sum .v{font-size:clamp(15px,4.2vw,18px);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sum .s{font-size:12px;font-weight:600}
 .row[aria-current="true"]{background:var(--accent-soft)}
 
@@ -171,6 +171,10 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 
 /* 電腦版：左清單、右明細（自選清單＋明細） */
 .panel{display:none}
+/* 手機版：明細直接展開在那一列下面，跟電腦版右欄同一份內容 */
+.inline{padding:6px 2px 18px;border-bottom:1px solid var(--line);background:var(--bg)}
+.inline .scl{font-size:13px;color:var(--muted);margin:2px 0 0}
+.inline .scl b{color:var(--ink)}
 @media (min-width:1000px){
   .wrap{max-width:1240px}
   .split{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:32px;align-items:start}
@@ -308,7 +312,8 @@ var SEG={vision:{no:1,n:'視覺感測',tw:1},brain:{no:2,n:'AI 晶片',tw:1},red
   motor:{no:4,n:'馬達驅動',tw:2},screw:{no:5,n:'螺桿滑軌',tw:3},integ:{no:6,n:'整機',tw:1}};
 var S=RADAR.stocks,W=RADAR.watch||[],HR=RADAR.holdRows||[],HOLD=RADAR.hold||[],NA_ETF=['rev','eps','est','inst'];
 /* 庫存裡 Yahoo 抓不到價的（例如黃金 AU9901）：用 Notion 持倉表的現價補一列，沒有燈號 */
-var HX=HOLD.filter(function(h){return !S.concat(W,HR).some(function(d){return d.c===h.c})}).map(function(h){
+HR=HR.filter(function(d){return d.px!=null});
+var HX=HOLD.filter(function(h){return !S.concat(W,HR).some(function(d){return d.c===h.c&&d.px!=null})}).map(function(h){
   return {c:h.c,n:h.n,m:h.m,role:'庫存',px:h.cur,chg:null,spark:[],links:[],why:[],nolights:true}});
 var ALL=S.concat(W,HR,HX);
 ALL.forEach(function(d){
@@ -425,9 +430,9 @@ function hrow(h){
       tv+=p.val*r;if(p.day!=null)td+=p.day*r;if(p.pnl!=null){tp+=p.pnl*r;tc+=h.avg*h.shares*r}});
     var sorted=HOLD.slice().sort(function(a,b){var x=POS[a.c],y=POS[b.c];return (y?y.val*(rate(b)||0):0)-(x?x.val*(rate(a)||0):0)});
     hb.innerHTML='<div class="sum">'+
-      '<div><span class="k">庫存市值</span><span class="v">'+ntd(tv)+'</span><span class="s muted">'+HOLD.length+' 檔'+(FX?' · 美元 '+FX.toFixed(2):'')+'</span></div>'+
-      '<div><span class="k">今日損益</span><span class="v '+dir(td)+'">'+ntd(td,1)+'</span><span class="s '+dir(td)+'">'+(tv-td?f1(td/(tv-td)*100,1)+'%':'—')+'</span></div>'+
-      '<div><span class="k">未實現損益</span><span class="v '+dir(tp)+'">'+(tc?ntd(tp,1):'—')+'</span><span class="s '+dir(tp)+'">'+(tc?f1(tp/tc*100,1)+'%':'成本未知')+'</span></div></div>'+
+      '<div><span class="k">庫存市值 NT$</span><span class="v">'+ntd(tv).replace('NT$','')+'</span><span class="s muted">'+HOLD.length+' 檔'+(FX?' · 美元 '+FX.toFixed(2):'')+'</span></div>'+
+      '<div><span class="k">今日損益</span><span class="v '+dir(td)+'">'+ntd(td,1).replace('NT$','')+'</span><span class="s '+dir(td)+'">'+(tv-td?f1(td/(tv-td)*100,1)+'%':'—')+'</span></div>'+
+      '<div><span class="k">未實現損益</span><span class="v '+dir(tp)+'">'+(tc?ntd(tp,1).replace('NT$',''):'—')+'</span><span class="s '+dir(tp)+'">'+(tc?f1(tp/tc*100,1)+'%':'成本未知')+'</span></div></div>'+
       (miss?'<p class="warn">有幾檔缺價格或匯率，沒算進總額</p>':'')+
       '<div class="sec" style="cursor:default"><span class="chev" style="visibility:hidden">▾</span>庫存<span class="cnt">'+HOLD.length+'</span></div><div class="rows">'+sorted.map(hrow).join('')+'</div>';
   }
@@ -489,24 +494,42 @@ function posHTML(d){
     .map(function(q){return '<div class="kr"><span class="k">'+q[0]+'</span><span class="v">'+q[1]+'</span></div>'}).join('')+'</div>';
 }
 var wide=window.matchMedia('(min-width:1000px)'),panel=document.getElementById('panel');
-function open(c){
+function open(c,el,quiet){
   var d=ALL.filter(function(x){return x.c===c})[0];if(!d)return;
   document.querySelectorAll('.row[aria-current]').forEach(function(x){x.removeAttribute('aria-current')});
   document.querySelectorAll('.row[data-c="'+c.replace(/"/g,'')+'"]').forEach(function(x){x.setAttribute('aria-current','true')});
   var tech=d.ma200==null?'':'<div class="sh-sec">技術數據</div><div class="kv">'+
     [['50 日線',money(d.ma50)],['150 日線',money(d.ma150)],['200 日線',money(d.ma200)+(d.ma200up?' ↑':' ↓')],['52 週高',money(d.hi52)],['52 週低',money(d.lo52)],['3 個月報酬',d.r3m==null?'—':'<span class="'+dir(d.r3m)+'">'+f1(d.r3m,1)+'%</span>']]
     .map(function(p){return '<div class="kr"><span class="k">'+p[0]+'</span><span class="v">'+p[1]+'</span></div>'}).join('')+'</div>';
-  var inPanel=wide.matches,html=(
+  var inPanel=wide.matches;
+  if(!inPanel){
+    /* 手機：同一列再點一次＝收起；換一列＝收起舊的、展開新的 */
+    var row=el||document.querySelector('section[role=tabpanel]:not([hidden]) .row[data-c="'+c.replace(/"/g,'')+'"]');if(!row)return;
+    var openNow=row.nextElementSibling&&row.nextElementSibling.classList.contains('inline');
+    document.querySelectorAll('.inline').forEach(function(x){x.remove()});
+    if(openNow){row.removeAttribute('aria-current');row.setAttribute('aria-expanded','false');return}
+    document.querySelectorAll('.row[aria-expanded]').forEach(function(x){x.setAttribute('aria-expanded','false')});
+    row.setAttribute('aria-expanded','true');
+    var box=document.createElement('div');box.className='inline';
+    box.innerHTML=(d.nolights?'':'<p class="scl">得分率 <b>'+d.score+'</b>（'+d.pts+' / '+d.max+' 分'+(d.miss?'，缺 '+d.miss+' 燈':'')+'）'+(d.ok?'<span class="badge-ok">達標</span>':d.pull?'<span class="badge-ok" style="background:var(--bg2);color:var(--ink)">回檔觀察</span>':'')+'</p>')+
+      (chart(d.y1)||(d.spark&&d.spark.length>1?spark(d.spark,300,64,'bigspark'):''))+posHTML(d)+(d.nolights?'':'<div class="sh-sec">指標</div>'+tiles(d))+tech+
+      (d.why&&d.why.length?'<div class="sh-sec">重點</div><ul class="why">'+d.why.map(function(w){return '<li>'+esc(w.t)+(w.u?' <a href="'+esc(w.u)+'" target="_blank" rel="noopener">來源 ↗</a>':'')+'</li>'}).join('')+'</ul>':'')+
+      '<div class="links">'+(d.links||[]).map(function(l){return '<a href="'+esc(l.u)+'" target="_blank" rel="noopener">'+esc(l.t)+' ↗</a>'}).join('')+'</div>';
+    row.after(box);
+    if(el&&!quiet){var top=row.getBoundingClientRect().top,hh=document.querySelector('.top').offsetHeight;if(top<hh||top>innerHeight*0.6)window.scrollTo({top:scrollY+top-hh-8})}
+    return;
+  }
+  var html=(
     '<div class="sh-hd"><div><h2 id="shName">'+esc(d.n)+'</h2><div class="sub">'+esc(d.sym||d.c)+' · '+grp(d)+' · '+esc(d.role)+'</div></div>'+(inPanel?'':X)+'</div>'+
     '<div class="quote"><span class="big">'+money(d.px)+'</span><span class="chg '+dir(d.chg)+'">'+(d.chg==null?'':f1(d.chg,1)+'%')+'</span>'+
       '<span class="sc">得分率 <b>'+d.score+'</b>（'+d.pts+' / '+d.max+' 分'+(d.miss?'，缺 '+d.miss+' 燈':'')+'）'+(d.ok?'<span class="badge-ok">達標</span>':d.pull?'<span class="badge-ok" style="background:var(--bg2);color:var(--ink)">回檔觀察</span>':'')+'</span></div>'+
-    (chart(d.y1)||spark(d.spark,300,64,'bigspark'))+
+    (chart(d.y1)||(d.spark&&d.spark.length>1?spark(d.spark,300,64,'bigspark'):''))+
     posHTML(d)+
     (d.nolights?'':'<div class="sh-sec">指標</div>'+tiles(d))+
     tech+
     (d.why&&d.why.length?'<div class="sh-sec">重點</div><ul class="why">'+d.why.map(function(w){return '<li>'+esc(w.t)+(w.u?' <a href="'+esc(w.u)+'" target="_blank" rel="noopener">來源 ↗</a>':'')+'</li>'}).join('')+'</ul>':'')+
     '<div class="links">'+(d.links||[]).map(function(l){return '<a href="'+esc(l.u)+'" target="_blank" rel="noopener">'+esc(l.t)+' ↗</a>'}).join('')+'</div>');
-  if(inPanel){panel.innerHTML=html;panel.scrollTop=0}else showSheet(html);
+  panel.innerHTML=html;panel.scrollTop=0;
 }
 function info(){
   showSheet('<div class="sh-hd"><div><h2 id="shName">說明</h2><div class="sub">每檔 8 個指標，強 2 分 · 中 1 分 · 弱 0 分；得分率＝拿到的分 ÷ 有資料燈的滿分</div></div>'+X+'</div>'+
@@ -527,7 +550,7 @@ document.getElementById('infoBtn').addEventListener('click',info);
 scrim.addEventListener('click',closeSheet);
 document.addEventListener('click',function(e){
   if(e.target.closest('[data-close]')){closeSheet();return}
-  var r=e.target.closest('.row[data-c]');if(r)open(r.dataset.c)});
+  var r=e.target.closest('.row[data-c]');if(r)open(r.dataset.c,r)});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!sheet.hidden)closeSheet()});
 
 /* tabs */
@@ -542,9 +565,10 @@ show(location.hash.slice(1));
 /* 電腦版右邊明細：一進來先放第一檔，不留白 */
 function toph(){document.documentElement.style.setProperty('--toph',document.querySelector('.top').offsetHeight+'px')}
 toph();window.addEventListener('resize',toph);
-function firstOpen(){if(!wide.matches||panel.innerHTML)return;
-  var r=document.querySelector('section[role=tabpanel]:not([hidden]) .row[data-c]')||document.querySelector('.row[data-c]');if(r)open(r.dataset.c)}
-firstOpen();wide.addEventListener('change',function(e){if(e.matches){if(!sheet.hidden)hideSheet();firstOpen()}});
+/* 一進來先展開第一檔（電腦放右欄、手機展開在列下），跟電腦版一樣不留白 */
+function firstOpen(){if(wide.matches?panel.innerHTML:document.querySelector('.inline'))return;
+  var r=document.querySelector('section[role=tabpanel]:not([hidden]) .row[data-c]');if(r)open(r.dataset.c,wide.matches?null:r,true)}
+firstOpen();wide.addEventListener('change',function(e){document.querySelectorAll('.inline').forEach(function(x){x.remove()});panel.innerHTML='';firstOpen()});
 })();
 </script>
 </body>
