@@ -668,31 +668,30 @@ def widget_todos(request: Request, who: str = ""):
     return todo_widget.payload(who or None)
 
 
-def _radar_auth(k):
+def _radar_private(k):
+    """帶了正確的 ?k= 才算本人，才送出庫存。沒帶或帶錯不擋，只是看不到庫存，
+    這樣舊的手機主畫面捷徑不會因為加了密碼就打不開。"""
     token = os.environ.get("RADAR_TOKEN", "")
-    if token and not hmac.compare_digest(k.encode(), token.encode()):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    return bool(token and k and hmac.compare_digest(k.encode(), token.encode()))
 
 
 @app.get("/radar")
 def radar_page(k: str = ""):
     """全球股市雷達（機器人賽道）。快照新的就秒開；舊了（過了當天 14:45）當場重抓約 20 秒。
 
-    「我的」分頁會列庫存（Notion 持倉表），那是個人資料，所以**只有設了 RADAR_TOKEN
-    才會送出**；沒設時頁面是公開的，庫存整塊拿掉、其餘照舊。設了就要帶 ?k=。
+    行情是公開的，誰都能看；「我的」分頁的庫存（Notion 持倉表）是個人資料，
+    只有網址帶對 ?k=<RADAR_TOKEN> 才送出。
     """
     from fastapi.responses import HTMLResponse
-    _radar_auth(k)
     import radar
-    private = bool(os.environ.get("RADAR_TOKEN"))  # 走到這裡代表密碼已驗過
+    private = _radar_private(k)
     return HTMLResponse(radar.render(radar.snapshot_fresh(), private=private),
                         headers={"Cache-Control": "no-store"})
 
 
 @app.post("/radar/refresh")
 def radar_refresh(k: str = ""):
-    """頁面上的更新鈕：重抓一次（約 10–20 秒），回新的更新時間。"""
-    _radar_auth(k)
+    """頁面上的更新鈕：重抓一次（約 10–20 秒），回新的更新時間。只回時間和缺幾檔，不含庫存。"""
     import radar
     d = radar.refresh()
     return {"ok": bool(d), "at": (d or {}).get("at"), "missing": len((d or {}).get("missing", []))}
